@@ -621,4 +621,46 @@ public class Fecha {
             return null;
         } 
     }
+    
+
+    /**
+    * Parsea de forma segura la fecha de autorización devuelta por el SRI.
+    * Diseñado con respaldo automático (fallback) para garantizar cero fallos en producción.
+    */
+   public static Date formatoFechaAutorizacionSri(String fechaStr) {
+       if (fechaStr == null || fechaStr.trim().isEmpty()) {
+           return new Date(); // Si el SRI no envió fecha, asigna la fecha/hora actual
+       }
+
+       String limpia = fechaStr.trim();
+
+       // 1. Caso estándar del SRI: "2026-11-10T15:30:00-05:00" o similar
+       if (limpia.contains("T") && limpia.length() >= 19) {
+           try {
+               // Toma exactamente "yyyy-MM-ddTHH:mm:ss" (primeros 19 caracteres)
+               // Esto elimina limpiamente la zona horaria (-05:00) o milisegundos sin causar errores
+               return new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss").parse(limpia.substring(0, 19));
+           } catch (Exception e) {
+               // Si falla, continúa al siguiente intento
+           }
+       }
+
+       // 2. Caso alternativo con espacio: "2026-11-10 15:30:00"
+       if (limpia.length() >= 19) {
+           try {
+               return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").parse(limpia.substring(0, 19));
+           } catch (Exception e) {
+               // Continúa al respaldo
+           }
+       }
+
+       // 3. RESPALDO EXACTO (Tu código anterior):
+       // Si nada de lo anterior funcionó, hace exactamente lo que tu sistema ya hacía hoy
+       try {
+           return new SimpleDateFormat("yyyy-MM-dd").parse(limpia);
+       } catch (Exception e) {
+           // 4. Último salvavidas: jamás devuelve null ni tumba el proceso
+           return new Date();
+       }
+   }
 }

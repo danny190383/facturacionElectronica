@@ -28,6 +28,8 @@ import com.jvc.factunet.utilitarios.Fecha;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.Serializable;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -59,7 +61,7 @@ import org.w3c.dom.Text;
 @ViewScoped
 public class FacturacionElectronicaBean implements Serializable{
     
-    private static final Logger LOG = Logger.getLogger(FacturacionElectronicaBean .class.getName());
+    private static final Logger LOG = Logger.getLogger(FacturacionElectronicaBean.class.getName());
     
     @EJB
     private ConsumoSRI consumoSRI;
@@ -189,10 +191,6 @@ public class FacturacionElectronicaBean implements Serializable{
     }
     
     public void procesarFacturasRecepcion(){
-//        if(Objects.equals(this.empresa.getFacturacionElectronica(), Boolean.FALSE)){
-//             FacesUtils.addErrorMessage("El consultorio no tiene activada facturación electrónica, revice Mi Perfil");
-//             return;
-//        }
         for(Factura documento : this.listaDocumentos){
             if(documento.getEstadoAutorizacionSri() == null || !documento.getEstadoAutorizacionSri().equals("AUTORIZADO")) {
                 try {
@@ -339,10 +337,6 @@ public class FacturacionElectronicaBean implements Serializable{
     }
     
     public void procesarFacturasAutorizacion(){
-//        if(Objects.equals(this.empresa.getFacturacionElectronica(), Boolean.FALSE)){
-//             FacesUtils.addErrorMessage("El consultorio no tiene activada facturación electrónica, revice Mi Perfil");
-//             return;
-//        }
         for(Factura factura : this.listaDocumentos){
             if(factura.getEstadoAutorizacionSri() == null || !factura.getEstadoAutorizacionSri().equals("AUTORIZADO")) {
                 try {
@@ -364,7 +358,7 @@ public class FacturacionElectronicaBean implements Serializable{
                     factura.setDescripcionErrorAutorizacionSri(respuesta.getMensajeError()); 
                     factura.setDescripcionAdicionalErrorAutorizacionSri(respuesta.getDescripciónAdicionalError());
                     factura.setTipoMensajeAutorizacionSri(respuesta.getTipoMensaje()); 
-                    factura.setFechaAutorizacionSri(Fecha.formatoStringToDateF(respuesta.getFechaAutorizacion())); 
+                    factura.setFechaAutorizacionSri(Fecha.formatoFechaAutorizacionSri(respuesta.getFechaAutorizacion())); 
                     this.documentosServicios.actualizarFactura(factura);
                     if(respuesta.getEstado().equals("AUTORIZADO")){
                         String nombreDocumento = null;
@@ -415,10 +409,9 @@ public class FacturacionElectronicaBean implements Serializable{
                     guia.setDescripcionErrorAutorizacionSri(respuesta.getMensajeError()); 
                     guia.setDescripcionAdicionalErrorAutorizacionSri(respuesta.getDescripciónAdicionalError());
                     guia.setTipoMensajeAutorizacionSri(respuesta.getTipoMensaje()); 
-                    guia.setFechaAutorizacionSri(Fecha.formatoStringToDateF(respuesta.getFechaAutorizacion())); 
+                    guia.setFechaAutorizacionSri(Fecha.formatoFechaAutorizacionSri(respuesta.getFechaAutorizacion())); 
                     this.documentosServicios.actualizarGriaRemision(guia);
                     if(respuesta.getEstado().equals("AUTORIZADO")){
-                        
                         if(guia.getFactura().getCliente().getPersona().getEmail() != null){
                             envioFacturaEmail(guia.getPathXmlFirmado(), guia.getFactura().getCliente().getPersona().getEmail(), guia.getCodigo(), "", 2,guia.getFactura().getPuntoVenta().getRuc());
                         }
@@ -457,10 +450,9 @@ public class FacturacionElectronicaBean implements Serializable{
                     retencion.setDescripcionErrorAutorizacionSri(respuesta.getMensajeError()); 
                     retencion.setDescripcionAdicionalErrorAutorizacionSri(respuesta.getDescripciónAdicionalError());
                     retencion.setTipoMensajeAutorizacionSri(respuesta.getTipoMensaje()); 
-                    retencion.setFechaAutorizacionSri(Fecha.formatoStringToDateF(respuesta.getFechaAutorizacion())); 
+                    retencion.setFechaAutorizacionSri(Fecha.formatoFechaAutorizacionSri(respuesta.getFechaAutorizacion())); 
                     this.documentosServicios.actualizarDocumentoRetencion(retencion);
                     if(respuesta.getEstado().equals("AUTORIZADO")){
-                        
                         if(retencion.getFactura().getProveedor().getPersona().getEmail() != null){
                             envioFacturaEmail(retencion.getPathXmlFirmado(), retencion.getFactura().getProveedor().getPersona().getEmail(), retencion.getCodigo(), "", 3,retencion.getFactura().getPuntoVenta().getRuc());
                         }
@@ -589,6 +581,37 @@ public class FacturacionElectronicaBean implements Serializable{
         
         FacturaVenta factura = (FacturaVenta) documento;
         
+        // =========================================================================
+        // AJUSTE SEGURO DE DESCUENTOS Y SUBTOTALES PARA EL SRI:
+        // Regla SRI: totalSinImpuestos = SUM(detalle.precioTotalSinImpuesto)
+        // Cada detalle.precioTotalSinImpuesto corresponde a detalle.getSubtotalConDescuento()
+        // =========================================================================
+        BigDecimal subtotalNetoTotal = BigDecimal.ZERO;
+        BigDecimal totalDescuentoCalculado = BigDecimal.ZERO;
+
+        if (factura.getFacturaDetalleList() != null && !factura.getFacturaDetalleList().isEmpty()) {
+            for (FacturaDetalle det : factura.getFacturaDetalleList()) {
+                if (det.getSubtotalConDescuento() != null) {
+                    subtotalNetoTotal = subtotalNetoTotal.add(det.getSubtotalConDescuento());
+                } else if (det.getSubtotalSinDescuento() != null) {
+                    BigDecimal d = det.getValorDescuento() != null ? det.getValorDescuento() : BigDecimal.ZERO;
+                    subtotalNetoTotal = subtotalNetoTotal.add(det.getSubtotalSinDescuento().subtract(d));
+                }
+                if (det.getValorDescuento() != null) {
+                    totalDescuentoCalculado = totalDescuentoCalculado.add(det.getValorDescuento());
+                }
+            }
+        } else {
+            BigDecimal desc = factura.getDescuento() != null ? factura.getDescuento() : BigDecimal.ZERO;
+            subtotalNetoTotal = factura.getSubtotal() != null ? factura.getSubtotal().subtract(desc) : BigDecimal.ZERO;
+            totalDescuentoCalculado = desc;
+        }
+
+        // Si factura.getDescuento() ya trae el total de descuento acumulado, se respeta
+        if (factura.getDescuento() != null && factura.getDescuento().compareTo(BigDecimal.ZERO) > 0) {
+            totalDescuentoCalculado = factura.getDescuento();
+        }
+        
         DocumentBuilderFactory docFactory = DocumentBuilderFactory.newInstance();
         DocumentBuilder docBuilder = docFactory.newDocumentBuilder();
 
@@ -706,11 +729,11 @@ public class FacturacionElectronicaBean implements Serializable{
             direccionComprador.appendChild(direccionCompradorValue);
             
             Element totalSinImpuestos = document.createElement("totalSinImpuestos"); 
-            Text totalSinImpuestosValue = document.createTextNode(factura.getSubtotal().toString());
+            Text totalSinImpuestosValue = document.createTextNode(formatear2Decimales(subtotalNetoTotal));
             totalSinImpuestos.appendChild(totalSinImpuestosValue);
             
             Element totalDescuento = document.createElement("totalDescuento"); 
-            Text totalDescuentoValue = document.createTextNode(factura.getDescuento().toString());
+            Text totalDescuentoValue = document.createTextNode(formatear2Decimales(totalDescuentoCalculado));
             totalDescuento.appendChild(totalDescuentoValue);
             
             Element totalConImpuestos = document.createElement("totalConImpuestos"); 
@@ -728,15 +751,15 @@ public class FacturacionElectronicaBean implements Serializable{
                     codigoPorcentaje.appendChild(codigoPorcentajeValue);
                     
                     Element baseImponible = document.createElement("baseImponible"); 
-                    Text baseImponibleValue = document.createTextNode(impuestosFactura.getBaseImponible().toString());
+                    Text baseImponibleValue = document.createTextNode(formatear2Decimales(impuestosFactura.getBaseImponible()));
                     baseImponible.appendChild(baseImponibleValue);
                     
                     Element tarifa = document.createElement("tarifa"); 
-                    Text tarifaValue = document.createTextNode(String.valueOf(impuestosFactura.getPorcentaje()));
+                    Text tarifaValue = document.createTextNode(formatear2Decimales(new BigDecimal(String.valueOf(impuestosFactura.getPorcentaje()))));
                     tarifa.appendChild(tarifaValue);
                     
                     Element valor = document.createElement("valor"); 
-                    Text valorValue = document.createTextNode(impuestosFactura.getValor().toString());
+                    Text valorValue = document.createTextNode(formatear2Decimales(impuestosFactura.getValor()));
                     valor.appendChild(valorValue);
                     
                     totalImpuesto.appendChild(codigo);
@@ -752,7 +775,7 @@ public class FacturacionElectronicaBean implements Serializable{
             propina.appendChild(propinaValue);
             
             Element importeTotal = document.createElement("importeTotal"); 
-            Text importeTotalValue = document.createTextNode(factura.getTotal().toString());
+            Text importeTotalValue = document.createTextNode(formatear2Decimales(factura.getTotal()));
             importeTotal.appendChild(importeTotalValue);
             
             Element moneda = document.createElement("moneda"); 
@@ -782,7 +805,6 @@ public class FacturacionElectronicaBean implements Serializable{
                     Element formaPago = document.createElement("formaPago"); 
                     Text formaPagoValue;
                     if(pagoFactua.getCuentaFacturaList() == null || pagoFactua.getCuentaFacturaList().isEmpty()){
-                        
                         formaPagoValue = document.createTextNode(pagoFactua.getFormaPago().getCodigoSRI());
                     }
                     else
@@ -792,7 +814,7 @@ public class FacturacionElectronicaBean implements Serializable{
                     formaPago.appendChild(formaPagoValue);
                     
                     Element total = document.createElement("total"); 
-                    Text totalValue = document.createTextNode(pagoFactua.getValor().toString());
+                    Text totalValue = document.createTextNode(formatear2Decimales(pagoFactua.getValor()));
                     total.appendChild(totalValue);
             
                     pago.appendChild(formaPago);
@@ -834,19 +856,19 @@ public class FacturacionElectronicaBean implements Serializable{
                 }
              
                 Element cantidad = document.createElement("cantidad"); 
-                Text cantidadValue = document.createTextNode(detalleFactura.getCantidad().toString());
+                Text cantidadValue = document.createTextNode(formatearCantidadPrecio(detalleFactura.getCantidad()));
                 cantidad.appendChild(cantidadValue);
                 
                 Element precioUnitario = document.createElement("precioUnitario"); 
-                Text precioUnitarioValue = document.createTextNode(detalleFactura.getPrecioVentaUnitario().toString());
+                Text precioUnitarioValue = document.createTextNode(formatearCantidadPrecio(detalleFactura.getPrecioVentaUnitario()));
                 precioUnitario.appendChild(precioUnitarioValue);
                 
                 Element descuento = document.createElement("descuento"); 
-                Text descuentoValue = document.createTextNode(detalleFactura.getValorDescuento().toString());
+                Text descuentoValue = document.createTextNode(formatear2Decimales(detalleFactura.getValorDescuento()));
                 descuento.appendChild(descuentoValue);
                 
                 Element precioTotalSinImpuesto = document.createElement("precioTotalSinImpuesto"); 
-                Text precioTotalSinImpuestoValue = document.createTextNode(detalleFactura.getSubtotalConDescuento().toString());
+                Text precioTotalSinImpuestoValue = document.createTextNode(formatear2Decimales(detalleFactura.getSubtotalConDescuento()));
                 precioTotalSinImpuesto.appendChild(precioTotalSinImpuestoValue);
 
                 detalle.appendChild(codigoPrincipal);
@@ -861,7 +883,6 @@ public class FacturacionElectronicaBean implements Serializable{
             
                 for(DetalleFacturaImpuestoTarifa impuestosDetalle : detalleFactura.getDetalleFacturaImpuestoTarifaList()){
                     
-               
                         Element impuesto = document.createElement("impuesto"); 
 
                         Element codigoD = document.createElement("codigo"); 
@@ -873,15 +894,15 @@ public class FacturacionElectronicaBean implements Serializable{
                         codigoPorcentajeD.appendChild(codigoPorcentajeValueD);
                         
                         Element tarifaD = document.createElement("tarifa"); 
-                        Text tarifaValueD = document.createTextNode(impuestosDetalle.getPorcentaje().toString());
+                        Text tarifaValueD = document.createTextNode(formatear2Decimales(new BigDecimal(String.valueOf(impuestosDetalle.getPorcentaje()))));
                         tarifaD.appendChild(tarifaValueD);
 
                         Element baseImponibleD = document.createElement("baseImponible"); 
-                        Text baseImponibleValueD = document.createTextNode(impuestosDetalle.getBaseImponible().toString());
+                        Text baseImponibleValueD = document.createTextNode(formatear2Decimales(impuestosDetalle.getBaseImponible()));
                         baseImponibleD.appendChild(baseImponibleValueD);
 
                         Element valorD = document.createElement("valor"); 
-                        Text valorValueD = document.createTextNode(impuestosDetalle.getValor().toString());
+                        Text valorValueD = document.createTextNode(formatear2Decimales(impuestosDetalle.getValor()));
                         valorD.appendChild(valorValueD);
 
                         impuesto.appendChild(codigoD);
@@ -949,7 +970,6 @@ public class FacturacionElectronicaBean implements Serializable{
     
         //Generate XML
         Source source = new DOMSource(document);
-        //Indicamos donde lo queremos almacenar
         String url = ((Login)FacesUtils.getManagedBean("login")).getPathEmpresa() + factura.getCodigoBarras() + ".xml";
         Result result = new StreamResult(new File(url)); 
         Transformer transformer = TransformerFactory.newInstance().newTransformer();
@@ -961,6 +981,24 @@ public class FacturacionElectronicaBean implements Serializable{
     public String generateNotaCredito(Factura documento) throws Exception{
         
         NotaCredito factura = (NotaCredito) documento;
+        
+        // =========================================================================
+        // AJUSTE SEGURO DE SUBTOTAL NETO PARA NOTA DE CRÉDITO
+        // =========================================================================
+        BigDecimal subtotalNetoNC = BigDecimal.ZERO;
+        if (factura.getFacturaDetalleList() != null && !factura.getFacturaDetalleList().isEmpty()) {
+            for (FacturaDetalle det : factura.getFacturaDetalleList()) {
+                if (det.getSubtotalConDescuento() != null) {
+                    subtotalNetoNC = subtotalNetoNC.add(det.getSubtotalConDescuento());
+                } else if (det.getSubtotalSinDescuento() != null) {
+                    BigDecimal d = det.getValorDescuento() != null ? det.getValorDescuento() : BigDecimal.ZERO;
+                    subtotalNetoNC = subtotalNetoNC.add(det.getSubtotalSinDescuento().subtract(d));
+                }
+            }
+        } else {
+            BigDecimal desc = factura.getDescuento() != null ? factura.getDescuento() : BigDecimal.ZERO;
+            subtotalNetoNC = factura.getSubtotal() != null ? factura.getSubtotal().subtract(desc) : BigDecimal.ZERO;
+        }
         
         DocumentBuilderFactory docFactory = DocumentBuilderFactory.newInstance();
         DocumentBuilder docBuilder = docFactory.newDocumentBuilder();
@@ -1087,11 +1125,11 @@ public class FacturacionElectronicaBean implements Serializable{
             fechaEmisionDocSustento.appendChild(fechaEmisionDocSustentoValue);
             
             Element totalSinImpuestos = document.createElement("totalSinImpuestos"); 
-            Text totalSinImpuestosValue = document.createTextNode(factura.getSubtotal().toString());
+            Text totalSinImpuestosValue = document.createTextNode(formatear2Decimales(subtotalNetoNC));
             totalSinImpuestos.appendChild(totalSinImpuestosValue);
             
             Element valorModificacion = document.createElement("valorModificacion"); 
-            Text valorModificacionValue = document.createTextNode(factura.getTotal().toString());
+            Text valorModificacionValue = document.createTextNode(formatear2Decimales(factura.getTotal()));
             valorModificacion.appendChild(valorModificacionValue);
             
             Element moneda = document.createElement("moneda"); 
@@ -1113,11 +1151,11 @@ public class FacturacionElectronicaBean implements Serializable{
                     codigoPorcentaje.appendChild(codigoPorcentajeValue);
                     
                     Element baseImponible = document.createElement("baseImponible"); 
-                    Text baseImponibleValue = document.createTextNode(impuestosFactura.getBaseImponible().toString());
+                    Text baseImponibleValue = document.createTextNode(formatear2Decimales(impuestosFactura.getBaseImponible()));
                     baseImponible.appendChild(baseImponibleValue);
                     
                     Element valor = document.createElement("valor"); 
-                    Text valorValue = document.createTextNode(impuestosFactura.getValor().toString());
+                    Text valorValue = document.createTextNode(formatear2Decimales(impuestosFactura.getValor()));
                     valor.appendChild(valorValue);
                     
                     totalImpuesto.appendChild(codigo);
@@ -1171,19 +1209,19 @@ public class FacturacionElectronicaBean implements Serializable{
                 descripcion.appendChild(descripcionValue);
                 
                 Element cantidad = document.createElement("cantidad"); 
-                Text cantidadValue = document.createTextNode(detalleFactura.getCantidad().toString());
+                Text cantidadValue = document.createTextNode(formatearCantidadPrecio(detalleFactura.getCantidad()));
                 cantidad.appendChild(cantidadValue);
                 
                 Element precioUnitario = document.createElement("precioUnitario"); 
-                Text precioUnitarioValue = document.createTextNode(detalleFactura.getPrecioVentaUnitario().toString());
+                Text precioUnitarioValue = document.createTextNode(formatearCantidadPrecio(detalleFactura.getPrecioVentaUnitario()));
                 precioUnitario.appendChild(precioUnitarioValue);
                 
                 Element descuento = document.createElement("descuento"); 
-                Text descuentoValue = document.createTextNode(detalleFactura.getValorDescuento().toString());
+                Text descuentoValue = document.createTextNode(formatear2Decimales(detalleFactura.getValorDescuento()));
                 descuento.appendChild(descuentoValue);
                 
                 Element precioTotalSinImpuesto = document.createElement("precioTotalSinImpuesto"); 
-                Text precioTotalSinImpuestoValue = document.createTextNode(detalleFactura.getSubtotalConDescuento().toString());
+                Text precioTotalSinImpuestoValue = document.createTextNode(formatear2Decimales(detalleFactura.getSubtotalConDescuento()));
                 precioTotalSinImpuesto.appendChild(precioTotalSinImpuestoValue);
 
                 detalle.appendChild(codigoPrincipal);
@@ -1198,7 +1236,6 @@ public class FacturacionElectronicaBean implements Serializable{
             
                 for(DetalleFacturaImpuestoTarifa impuestosDetalle : detalleFactura.getDetalleFacturaImpuestoTarifaList()){
                     
-               
                         Element impuesto = document.createElement("impuesto"); 
 
                         Element codigoD = document.createElement("codigo"); 
@@ -1210,15 +1247,15 @@ public class FacturacionElectronicaBean implements Serializable{
                         codigoPorcentajeD.appendChild(codigoPorcentajeValueD);
                         
                         Element tarifaD = document.createElement("tarifa"); 
-                        Text tarifaValueD = document.createTextNode(impuestosDetalle.getPorcentaje().toString());
+                        Text tarifaValueD = document.createTextNode(formatear2Decimales(new BigDecimal(String.valueOf(impuestosDetalle.getPorcentaje()))));
                         tarifaD.appendChild(tarifaValueD);
 
                         Element baseImponibleD = document.createElement("baseImponible"); 
-                        Text baseImponibleValueD = document.createTextNode(impuestosDetalle.getBaseImponible().toString());
+                        Text baseImponibleValueD = document.createTextNode(formatear2Decimales(impuestosDetalle.getBaseImponible()));
                         baseImponibleD.appendChild(baseImponibleValueD);
 
                         Element valorD = document.createElement("valor"); 
-                        Text valorValueD = document.createTextNode(impuestosDetalle.getValor().toString());
+                        Text valorValueD = document.createTextNode(formatear2Decimales(impuestosDetalle.getValor()));
                         valorD.appendChild(valorValueD);
 
                         impuesto.appendChild(codigoD);
@@ -1253,7 +1290,6 @@ public class FacturacionElectronicaBean implements Serializable{
         
         //Generate XML
         Source source = new DOMSource(document);
-        //Indicamos donde lo queremos almacenar
         String url = ((Login)FacesUtils.getManagedBean("login")).getPathEmpresa() + factura.getCodigoBarras() + ".xml";
         Result result = new StreamResult(new File(url)); 
         Transformer transformer = TransformerFactory.newInstance().newTransformer();
@@ -1410,9 +1446,8 @@ public class FacturacionElectronicaBean implements Serializable{
             fechaEmisionDocSustento.appendChild(fechaEmisionDocSustentoValue);
             
             Element totalSinImpuestos = document.createElement("totalSinImpuestos"); 
-            Text totalSinImpuestosValue = document.createTextNode(factura.getSubtotal().toString());
+            Text totalSinImpuestosValue = document.createTextNode(formatear2Decimales(factura.getSubtotal()));
             totalSinImpuestos.appendChild(totalSinImpuestosValue);
-            
             
             Element totalConImpuestos = document.createElement("impuestos"); 
             
@@ -1429,16 +1464,15 @@ public class FacturacionElectronicaBean implements Serializable{
                     codigoPorcentaje.appendChild(codigoPorcentajeValue);
                     
                     Element tarifa = document.createElement("tarifa"); 
-                    Text tarifaValue = document.createTextNode(String.valueOf(impuestosFactura.getPorcentaje()));
+                    Text tarifaValue = document.createTextNode(formatear2Decimales(new BigDecimal(String.valueOf(impuestosFactura.getPorcentaje()))));
                     tarifa.appendChild(tarifaValue);
                     
                     Element baseImponible = document.createElement("baseImponible"); 
-                    Text baseImponibleValue = document.createTextNode(impuestosFactura.getBaseImponible().toString());
+                    Text baseImponibleValue = document.createTextNode(formatear2Decimales(impuestosFactura.getBaseImponible()));
                     baseImponible.appendChild(baseImponibleValue);
                     
-                    
                     Element valor = document.createElement("valor"); 
-                    Text valorValue = document.createTextNode(impuestosFactura.getValor().toString());
+                    Text valorValue = document.createTextNode(formatear2Decimales(impuestosFactura.getValor()));
                     valor.appendChild(valorValue);
                     
                     totalImpuesto.appendChild(codigo);
@@ -1450,9 +1484,8 @@ public class FacturacionElectronicaBean implements Serializable{
                 totalConImpuestos.appendChild(totalImpuesto);
             }
             
-            
             Element importeTotal = document.createElement("valorTotal"); 
-            Text importeTotalValue = document.createTextNode(factura.getTotal().toString());
+            Text importeTotalValue = document.createTextNode(formatear2Decimales(factura.getTotal()));
             importeTotal.appendChild(importeTotalValue);
 
             infoFacturaNode.appendChild(fechaEmision);
@@ -1477,7 +1510,6 @@ public class FacturacionElectronicaBean implements Serializable{
                     Element formaPago = document.createElement("formaPago"); 
                     Text formaPagoValue;
                     if(pagoFactua.getCuentaFacturaList() == null || pagoFactua.getCuentaFacturaList().isEmpty()){
-                        
                         formaPagoValue = document.createTextNode(pagoFactua.getFormaPago().getCodigoSRI());
                     }
                     else
@@ -1487,7 +1519,7 @@ public class FacturacionElectronicaBean implements Serializable{
                     formaPago.appendChild(formaPagoValue);
                     
                     Element total = document.createElement("total"); 
-                    Text totalValue = document.createTextNode(pagoFactua.getValor().toString());
+                    Text totalValue = document.createTextNode(formatear2Decimales(pagoFactua.getValor()));
                     total.appendChild(totalValue);
             
                     pago.appendChild(formaPago);
@@ -1511,7 +1543,7 @@ public class FacturacionElectronicaBean implements Serializable{
                 descripcion.appendChild(descripcionValue);
                 
                 Element precioTotalSinImpuesto = document.createElement("valor"); 
-                Text precioTotalSinImpuestoValue = document.createTextNode(detalleFactura.getSubtotalConDescuento().toString());
+                Text precioTotalSinImpuestoValue = document.createTextNode(formatear2Decimales(detalleFactura.getSubtotalConDescuento()));
                 precioTotalSinImpuesto.appendChild(precioTotalSinImpuestoValue);
 
                 detalle.appendChild(descripcion);
@@ -1538,7 +1570,6 @@ public class FacturacionElectronicaBean implements Serializable{
         
         //Generate XML
         Source source = new DOMSource(document);
-        //Indicamos donde lo queremos almacenar
         String url = ((Login)FacesUtils.getManagedBean("login")).getPathEmpresa() + factura.getCodigoBarras() + ".xml";
         Result result = new StreamResult(new File(url)); 
         Transformer transformer = TransformerFactory.newInstance().newTransformer();
@@ -1743,9 +1774,8 @@ public class FacturacionElectronicaBean implements Serializable{
                     descripcion.appendChild(descripcionValue);
 
                     Element cantidad = document.createElement("cantidad"); 
-                    Text cantidadValue = document.createTextNode(detalleFactura.getCantidad().toString());
+                    Text cantidadValue = document.createTextNode(formatearCantidadPrecio(detalleFactura.getCantidad()));
                     cantidad.appendChild(cantidadValue);
-
 
                     detalle.appendChild(codigoPrincipal);
                     detalle.appendChild(codigoAuxiliar);
@@ -1769,10 +1799,8 @@ public class FacturacionElectronicaBean implements Serializable{
             destinatarios.appendChild(destinatario);  
          raiz.appendChild(destinatarios);       
         
-        
         //Generate XML
         Source source = new DOMSource(document);
-        //Indicamos donde lo queremos almacenar
         String url = ((Login)FacesUtils.getManagedBean("login")).getPathEmpresa() + factura.getCodigoBarras() + ".xml";
         Result result = new StreamResult(new File(url)); 
         Transformer transformer = TransformerFactory.newInstance().newTransformer();
@@ -1928,15 +1956,15 @@ public class FacturacionElectronicaBean implements Serializable{
                 codigoRetencion.appendChild(codigoRetencionValue);
 
                 Element baseImponible = document.createElement("baseImponible"); 
-                Text baseImponibleValue = document.createTextNode(retencionDetalle.getBaseImponible().toString());
+                Text baseImponibleValue = document.createTextNode(formatear2Decimales(retencionDetalle.getBaseImponible()));
                 baseImponible.appendChild(baseImponibleValue);
 
                 Element porcentajeRetener = document.createElement("porcentajeRetener"); 
-                Text porcentajeRetenerValue = document.createTextNode(retencionDetalle.getTipoRetencion().getValor().toString());
+                Text porcentajeRetenerValue = document.createTextNode(formatear2Decimales(retencionDetalle.getTipoRetencion().getValor()));
                 porcentajeRetener.appendChild(porcentajeRetenerValue);
 
                 Element valorRetenido = document.createElement("valorRetenido"); 
-                Text valorRetenidoValue = document.createTextNode(retencionDetalle.getValor().toString());
+                Text valorRetenidoValue = document.createTextNode(formatear2Decimales(retencionDetalle.getValor()));
                 valorRetenido.appendChild(valorRetenidoValue);
 
                 Element codDocSustento = document.createElement("codDocSustento"); 
@@ -2007,7 +2035,6 @@ public class FacturacionElectronicaBean implements Serializable{
         
         //Generate XML
         Source source = new DOMSource(document);
-        //Indicamos donde lo queremos almacenar
         String url = ((Login)FacesUtils.getManagedBean("login")).getPathEmpresa() + factura.getCodigoBarras() + ".xml";
         Result result = new StreamResult(new File(url)); 
         Transformer transformer = TransformerFactory.newInstance().newTransformer();
@@ -2037,6 +2064,29 @@ public class FacturacionElectronicaBean implements Serializable{
     public void eliminarRetencion(int index){
         this.listaDocumentoRetencion.remove(index);
         FacesUtils.addInfoMessage(FacesUtils.getResourceBundle().getString("registroEliminado"));
+    }
+    
+    // =========================================================================
+    // UTILITARIOS DE FORMATEO COMPATIBLES CON XSD SRI
+    // =========================================================================
+    private String formatear2Decimales(BigDecimal valor) {
+        if (valor == null) {
+            return "0.00";
+        }
+        return valor.setScale(2, RoundingMode.HALF_UP).toPlainString();
+    }
+    
+    private String formatearCantidadPrecio(BigDecimal valor) {
+        if (valor == null) {
+            return "0.00";
+        }
+        BigDecimal scaled = valor.stripTrailingZeros();
+        if (scaled.scale() < 2) {
+            return valor.setScale(2, RoundingMode.HALF_UP).toPlainString();
+        } else if (scaled.scale() > 6) {
+            return valor.setScale(6, RoundingMode.HALF_UP).toPlainString();
+        }
+        return scaled.toPlainString();
     }
 
     public List<Factura> getListaDocumentos() {

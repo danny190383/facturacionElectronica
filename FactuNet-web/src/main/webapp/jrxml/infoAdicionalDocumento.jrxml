@@ -19,13 +19,27 @@
 		<defaultValueExpression><![CDATA[]]></defaultValueExpression>
 	</parameter>
 	<queryString>
-		<![CDATA[select 
-nombre,
-valor
-from factura_info_adicional inner join 
-catalogo_info_adicional on catalogo_info_adicional.id = factura_info_adicional.id_info_adicional
-where factura_info_adicional.factura = $P{factura}
-order by factura_info_adicional.id ASC]]>
+		<![CDATA[SELECT 
+    nombre,
+    valor
+FROM (
+    SELECT 
+        cia.nombre,
+        fia.valor,
+        fia.id AS orden
+    FROM factura_info_adicional fia
+    INNER JOIN catalogo_info_adicional cia
+        ON cia.id = fia.id_info_adicional
+    WHERE fia.factura = $P{factura}
+
+    UNION ALL
+
+    SELECT
+        'RUC Proveedor' AS nombre,
+        '1600319329001' AS valor,
+        0 AS orden
+) AS resultado
+ORDER BY orden ASC;]]>
 	</queryString>
 	<field name="nombre" class="java.lang.String">
 		<property name="com.jaspersoft.studio.field.name" value="nombre"/>
@@ -97,9 +111,11 @@ order by factura_info_adicional.id ASC]]>
 					<font fontName="Arial" size="6.5" isBold="false"/>
 					<paragraph rightIndent="2"/>
 				</textElement>
-				<textFieldExpression><![CDATA[$F{valor} != null && $F{valor}.matches("-?\\d+(\\.\\d+)?") 
-    ? String.format("%.2f", new BigDecimal($F{valor})) 
-    : $F{valor}]]></textFieldExpression>
+				<textFieldExpression><![CDATA[$F{nombre} != null && $F{nombre}.equalsIgnoreCase("RUC Proveedor")
+    ? $F{valor}
+    : ($F{valor} != null && $F{valor}.matches("-?\\d+(\\.\\d+)?")
+        ? String.format("%.2f", new BigDecimal($F{valor}))
+        : $F{valor})]]></textFieldExpression>
 			</textField>
 			<textField>
 				<reportElement x="0" y="0" width="110" height="30" uuid="f6dd96fc-9fb8-4393-b255-8ae16766e8ff"/>
