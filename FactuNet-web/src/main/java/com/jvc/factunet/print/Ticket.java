@@ -217,7 +217,8 @@ public class Ticket {
                 Doc docOpen = new SimpleDoc(bytesOpen, flavorOpen, null);
                 jobOpenCajon.print(docOpen, null);
                 //corte de papel
-                byte[] bytesCorte = {27, 109, 1};
+                //byte[] bytesCorte = {27, 109, 1}; // epson y 3n start
+                byte[] bytesCorte = {29, 86, 1}; //SAT
                 DocFlavor flavorCorte = DocFlavor.BYTE_ARRAY.AUTOSENSE;
                 Doc docCorte = new SimpleDoc(bytesCorte, flavorCorte, null);
                 jobCorte.print(docCorte, null);
