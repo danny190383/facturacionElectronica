@@ -636,7 +636,7 @@ public class FacturaVentaBean extends PedidoCompraBean implements Serializable{
         try {
             this.documentosServicios.insertar(factura);
             FacesUtils.addInfoMessage(FacesUtils.getResourceBundle().getString("registroGrabado") + " " + FacesUtils.getResourceBundle().getString("factura")  + " " + factura.getNumero());
-            if(factura.getTipoDocumento() == 21){
+            if(factura.getTipoDocumento() == 21 || factura.getTipoDocumento() == 22){
                 this.verificarAutoPrint(factura);
             }
         } catch (Exception ex) {
@@ -1371,7 +1371,16 @@ public class FacturaVentaBean extends PedidoCompraBean implements Serializable{
     }
     
     public void verificarAutoPrint(FacturaVenta factura){
-        if(factura.getSecuenciaDocumento().getAutoPrintB()){
+        if(factura.getTipoDocumento() == 22){
+            for(SecuenciaDocumento secuencia : factura.getPuntoVenta().getSecuenciaDocumentoList()){
+                if(Objects.equals(secuencia.getTipoDocumento().getCodigo(), 22)
+                        && "1".equals(secuencia.getEstado())){
+                    factura.setSecuenciaDocumento(secuencia);
+                    break;
+                }
+            }
+        }
+        if(factura.getSecuenciaDocumento() != null && Boolean.TRUE.equals(factura.getSecuenciaDocumento().getAutoPrintB())){
             try {
                 if(factura.getPuntoVenta().getTipoImpresora().equals("1")){
                     this.generarReportePrint(factura);
@@ -1940,7 +1949,11 @@ public class FacturaVentaBean extends PedidoCompraBean implements Serializable{
     public void imprimirTiket(FacturaVenta factura){
         String items = StringUtils.EMPTY;
         String pagos = StringUtils.EMPTY;
-        if(factura.getPuntoVenta().getRise().equals("3")){
+        String tipoTicket = (factura.getTipoDocumento() != null && factura.getTipoDocumento() == 22)
+                ? "1"
+                : factura.getPuntoVenta().getRise();
+
+        if("3".equals(tipoTicket)){
             if(this.facturaVenta.getEmpresa().getTipoEmpresaWeb().getNombre().equals("AGUA")){
                 for(FacturaDetalle detalleTiket : factura.getFacturaDetalleList()){
                     items = items + this.generaItemComprobanteAgua(detalleTiket.getCantidad().toString(), detalleTiket.getProductoServicio().getCodigoBarras(), detalleTiket.getDescripcion(), detalleTiket.getSubtotalSinDescuento().setScale(2,RoundingMode.FLOOR).toString()) + "\n";
@@ -1950,15 +1963,16 @@ public class FacturaVentaBean extends PedidoCompraBean implements Serializable{
                     items = items + this.generaItemComprobante(detalleTiket.getCantidad().toString(), detalleTiket.getProductoServicio().getNombre(), detalleTiket.getSubtotalSinDescuento().setScale(2,RoundingMode.FLOOR).toString()) + "\n";
                 }
             }
-           
         }
         else
         {
             for(FacturaDetalle detalleTiket : factura.getFacturaDetalleList()){
                 items = items + this.generaItem(detalleTiket.getCantidad().toString(), detalleTiket.getProductoServicio().getNombre(), detalleTiket.getPrecioVentaUnitario().setScale(2,RoundingMode.FLOOR).toString(), detalleTiket.getSubtotalSinDescuento().setScale(2,RoundingMode.FLOOR).toString()) + "\n";
             }
-            for(int i = factura.getFacturaDetalleList().size() ; i<=factura.getSecuenciaDocumento().getMaxItems() ; i++){
-                items = items + "\n";
+            if(factura.getSecuenciaDocumento() != null && factura.getSecuenciaDocumento().getMaxItems() != null){
+                for(int i = factura.getFacturaDetalleList().size() ; i<=factura.getSecuenciaDocumento().getMaxItems() ; i++){
+                    items = items + "\n";
+                }
             }
         }
         for(FacturaPago pago : factura.getFacturaPagoList()){
@@ -1978,7 +1992,7 @@ public class FacturaVentaBean extends PedidoCompraBean implements Serializable{
                 mesa = mesa + pedido.getValue() + " ";
             }
         }
-        switch (factura.getPuntoVenta().getRise()) {
+        switch (tipoTicket) {
             case "2":
                 {
                     Ticket ticket = new Ticket(factura.getNumero().toString(),
@@ -1994,7 +2008,7 @@ public class FacturaVentaBean extends PedidoCompraBean implements Serializable{
                             factura.getIva().toString(),
                             factura.getTotal().toString(),
                             mesa == null ? " " : mesa);
-                    ticket.print(factura.getPuntoVenta().getImpresora(),factura.getPuntoVenta().getRise());
+                    ticket.print(factura.getPuntoVenta().getImpresora(), tipoTicket);
                     break;
                 }
             case "1":
@@ -2008,7 +2022,7 @@ public class FacturaVentaBean extends PedidoCompraBean implements Serializable{
                             items,
                             factura.getTotal().toString(),
                             mesa == null ? " " : mesa);
-                    ticket.print(factura.getPuntoVenta().getImpresora(),factura.getPuntoVenta().getRise());
+                    ticket.print(factura.getPuntoVenta().getImpresora(), tipoTicket);
                     break;
                 }
             default:
@@ -2029,7 +2043,7 @@ public class FacturaVentaBean extends PedidoCompraBean implements Serializable{
                             factura.getTotal().toString(),
                             factura.getDescuento().toString(),
                             pagos);
-                    ticket.print(factura.getPuntoVenta().getImpresora(),factura.getPuntoVenta().getRise());
+                    ticket.print(factura.getPuntoVenta().getImpresora(), tipoTicket);
                     break;
                 }
         }
